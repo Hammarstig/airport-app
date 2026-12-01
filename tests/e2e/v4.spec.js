@@ -337,13 +337,14 @@ test.describe('Ditt 2026', () => {
     await expect(pos).toHaveText(`1 av ${n}`);
   });
 
-  test('egen profil länkar till "Ditt 2026"', async ({ page, request }) => {
+  test('egen profil länkar till årsöversikten för innevarande år', async ({ page, request }) => {
+    const year = new Date().getFullYear();
     const u = await loginNewUser(page, request);
     await apiCheckin(request, u.token, { iata: 'GOT' });
     await page.goto(`/u/${u.username}`);
-    await page.getByRole('link', { name: 'Ditt 2026' }).click();
-    await expect(page).toHaveURL(new RegExp(`/u/${u.username}/year/2026$`));
-    await expect(page.getByRole('heading', { level: 1, name: 'Ditt 2026' })).toBeVisible();
+    await page.getByRole('link', { name: `Ditt ${year}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/u/${u.username}/year/${year}$`));
+    await expect(page.getByRole('heading', { level: 1, name: `Ditt ${year}` })).toBeVisible();
   });
 
   test('ogiltigt år och privat profil hanteras', async ({ page, request }) => {
