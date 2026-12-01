@@ -1,6 +1,11 @@
 # Säkerhetsgranskning av Gatelog
 
-Oberoende granskning (pentest och kodgranskning) av Gatelog, 16-17 november 2026. Granskat läge: `main` vid commit `05afbd5` plus arbetskatalogen för klienten i det skick den hade under granskningen (bygg-agenten arbetade parallellt i `client/`). Granskaren har inte skrivit någon kod i appen och har inte ändrat någon kod; bara denna rapport och testskripten i `tests/security/` har lagts till.
+Oberoende granskning (pentest och kodgranskning) av Gatelog i två rundor.
+
+- **Runda 1:** 16-17 november 2026, `main` vid commit `05afbd5`.
+- **Runda 2 (omgranskning):** 1 december 2026, `main` vid commit `8891d5c` (alla åtgärder sedan `fbe46eb` plus driftsättningen i `e7d5407`: Dockerfile, `railway.json`, `DATA_DIR`/Railway-volym och automatiskt genererade VAPID-nycklar).
+
+Granskaren har inte ändrat någon kod i appen; bara denna rapport och testskripten i `tests/security/` har lagts till.
 
 ## Så läser du resultatet
 
@@ -37,59 +42,189 @@ Det här avsnittet är skrivet för en CISO eller beslutsfattare som inte har l�
 
 **Vad som testades.**
 
-- **Statisk analys:** all serverkod (cirka 5 400 rader i `server/src`) lästes rad för rad, liksom säkerhetsrelevant klientkod (`client/src/lib`, inloggning, inställningar, offlinekö, service worker). Semgrep körde med en lokal regeluppsättning (9 regler: SQL i mallsträngar, DOM-injektion, eval, JWT, hårdkodade hemligheter, sökvägar, omdirigering, ReDoS) eftersom de publika regelpaketen inte gick att hämta. `npm audit` (produktion och full). Hela git-historiken (59 commits) genomsöktes efter nycklar, lösenord och `.env`-filer. Licenser för 140 produktionsberoenden och CI-flödet granskades.
-- **Dynamisk testning:** servern byggdes och kördes i produktionsläge (`NODE_ENV=production`, egen JWT-nyckel på 64 tecken, genererade VAPID-nycklar, port 8795, demodata). Testerna följer OWASP ASVS 4.0 nivå 2 och OWASP API Security Top 10 2023.
-- **53 automatiska tester** i `tests/security/` (node:test plus ett Playwright-test i riktig Chromium): 31 bekräftar skydd som fungerar och blir regressionstester, 22 visar öppna fynd. Utöver dessa gjordes manuella prov med curl och mätningar (blockerad händelseloop, felsvar, headers).
-- **Användarytan** granskades i koden och i webbläsaren (registrering, inställningar, sessioner, inbjudningar, export, radering, utloggning på delad enhet).
+- **Runda 1:** all serverkod (cirka 5 400 rader) lästes rad för rad, liksom säkerhetsrelevant klientkod. Semgrep med en lokal regeluppsättning (9 regler) eftersom de publika regelpaketen inte gick att hämta, `npm audit`, genomsökning av hela git-historiken efter hemligheter, licenser och CI. Dynamiska tester i produktionsläge enligt OWASP ASVS 4.0 nivå 2 och OWASP API Security Top 10 2023.
+- **Runda 2:** hela diffen sedan runda 1 (89 filer, cirka 3 400 rader) granskades, med fokus på det nya: `gl_media`-cookien för privata foton, idempotensnycklar, växande inloggningsfördröjning, säkerhetsloggen, rensningsjobbet, publik statistik, CSP utan `unsafe-inline`, push-vitlistan, moderatorroll i databasen och driftsättningen. För **varje** fynd från runda 1 gjordes ett försök att kringgå åtgärden, inte bara en kontroll av att testet blivit grönt (versaler och snedstreck i sökvägar, IPv6-adresser, parallella anrop, förfalskade cookies, förväxlingsbara tecken, suffix i värdnamn m.m.). `npm audit` och Semgrep kördes igen, liksom en kontroll av CSP-överträdelser i Chromium på 12 sidor.
+- **64 automatiska tester** i `tests/security/` (node:test plus Playwright i riktig Chromium): 58 bekräftar skydd som fungerar och är regressionstester, 6 visar öppna fynd (`todo`).
+- **Användarytan** granskades i kod och webbläsare: registrering, integritetsinställningar, integritetspolicy, sessioner, inbjudningar, export, radering och utloggning på delad enhet.
 
 **Vad som INTE testades (begränsningar).**
 
-- Driftmiljön: TLS, reverse proxy, brandvägg, backuper, serverhärdning och verklig `TRUST_PROXY`/`PUBLIC_URL`-konfiguration är okända. Bedömningen gäller koden och standardkonfigurationen.
-- Riktiga push-tjänster (FCM, Mozilla, Apple) användes inte; utskick fångades i testerna. SSRF-fyndet är bevisat genom att servern godtar och schemalägger adresserna, inte genom ett faktiskt anrop till en intern tjänst.
-- Last- och uthållighetstest i stor skala gjordes inte; DoS-fynden bygger på mätning av enskilda anrop.
-- Semgreps publika regelpaket (`p/javascript`, `p/nodejsscan`, `p/secrets`) blockerades av nätverksproxyn (HTTP 403). exiftool fanns inte; EXIF verifierades med Pillow och egen bytekontroll.
-- Safari/iOS, äldre webbläsare och native-skal testades inte. Service workerns beteende verifierades i Chromium.
-- Klientkoden ändrades parallellt av bygg-agenten; senare ändringar kan påverka S6 och S10.
-- Ingen social manipulering, ingen granskning av organisation, avtal eller personuppgiftsbiträden.
+- Den driftsatta tjänsten på Railway nås inte från granskningsmiljön. Allt testades lokalt i produktionsläge med samma kod. Railways TLS, proxy, volym, backuper och vilka miljövariabler som faktiskt är satta (t.ex. `PUBLIC_URL`, `TRUST_PROXY`, `VITE_PRIVACY_CONTROLLER`) är inte verifierade.
+- Att de SHA-pinnade GitHub Actions motsvarar de angivna versionerna kunde inte kontrolleras (ingen åtkomst till GitHubs API från miljön).
+- Riktiga push-tjänster användes inte; utskick fångades i testerna.
+- Inga last- eller uthållighetstester i stor skala; DoS-bedömningarna bygger på mätning av enskilda och parallella anrop.
+- Semgreps publika regelpaket blockerades av nätverksproxyn (HTTP 403); exiftool saknades, så EXIF verifierades med Pillow och egen bytekontroll.
+- Safari/iOS, äldre webbläsare och native-skal testades inte.
+- Ingen social manipulering och ingen granskning av organisation, avtal eller personuppgiftsbiträdesavtal.
 
-## Sammanfattning
+## Sammanfattning (runda 2)
 
-Gatelog har en ovanligt genomtänkt grund för en app i detta skede: kortlivade access-tokens i minnet, roterande refresh-cookie (HttpOnly, Secure, SameSite=Strict) med stöldupptäckt, sessionskontroll mot databasen vid varje anrop, bcrypt, parametriserad SQL överallt, saniterade FTS5-frågor, strikta säkerhetsheaders, magic byte-kontroll och EXIF-borttagning vid uppladdning. Alla testade BOLA/IDOR-vägar (13 stycken) höll, liksom alla direkta läsvägar för privata och fördröjda check-ins.
+Åtgärderna är genomgående väl gjorda och i de flesta fall djupare än vad runda 1 krävde. **Alla 31 fynd från runda 1 är åtgärdade eller delvis åtgärdade: 26 Åtgärdat, 5 Delvis, 0 Öppet.** Båda Hög-fynden (SEC-01 topplistor, SEC-02 vänförslag) är stängda och håller mot försök att kringgå dem; profil, nivå, märken, utmaningar, streak, användarsök och OG räknar nu bara det tittaren får se. Privata foton kräver en signerad, sessionsbunden cookie, offlinekön är knuten till konto och rensas vid utloggning, push följer sessionen, CSP saknar `unsafe-inline` utan överträdelser i appen, och `npm audit` visar 0 sårbarheter.
 
-**Huvudproblemet är integritet via sidokanaler.** Appen lovar i inställningarna att "en fördröjning gör att ingen ser var du är just nu", men topplistan per land och vecka (SEC-01), vänförslagen (SEC-02) och profilstatistiken (SEC-04) räknar privata och fördröjda check-ins direkt. En anonym besökare kan därmed se att en namngiven användare är i ett visst land just nu, och en inloggad angripare kan ta reda på vilka (även privata profiler) som besökt en viss flygplats. Därtill kommer att en annan användares offlinekö publiceras under nästa konto på en delad enhet (SEC-11), att moderatorrollen kan tas över via ett ledigt användarnamn (SEC-03), blind SSRF via push-adresser (SEC-06), DoS via import (SEC-07) samt brister i GDPR-export, radering och information (SEC-19, SEC-23, SEC-27).
+Omgranskningen hittade **7 nya fynd: 2 Medel, 5 Låg, inga Hög eller Kritiska.** Det viktigaste (SEC-35) är en bieffekt av åtgärden mot kontospärr: den växande fördröjningen hindrar inte parallella gissningar, och gränserna per IP räknas per fullständig IPv6-adress. En angripare med ett vanligt IPv6-nät (/64) kan därför pröva upp till cirka 1 000 lösenord per konto och kvart, mot 50 i runda 1. Det andra Medel-fyndet (SEC-40) gäller att integritetspolicyn i den byggda produktionsversionen visar platshållare i stället för verklig personuppgiftsansvarig och inte nämner driftleverantören.
 
-Inga kritiska fynd. **2 Hög, 13 Medel, 16 Låg** (31 fynd). Nio av elva områden har betyget 7 eller lägre (S1, S4, S5 och S8 ligger precis på gränsen); alla har åtgärder i listan nedan.
-
-**Rekommendation:** lansera inte publikt innan SEC-01, SEC-02, SEC-04, SEC-11 och SEC-03 är åtgärdade och regressionstesterna för dem är gröna. Övriga Medel-fynd bör åtgärdas inom en sprint.
+**Alla elva områden har nu betyget 7 eller högre; nio av elva har 8 eller högre.** Användarens mål är uppnått. S1 och S11 ligger på 7 på grund av SEC-35 och SEC-40, som båda är små ändringar att åtgärda. Viktat helhetsbetyg: **8/10** (runda 1: 6).
 
 ## Poängtabell
 
-| Område | Betyg | Kort motivering |
-|---|---|---|
-| S1 Autentisering och sessioner | **7** | Stark sessionsdesign. Moderatorroll knuten till återanvändbart användarnamn (SEC-03), riktad kontospärr (SEC-16), tunn lösenordslista (SEC-12). |
-| S2 Auktorisering och åtkomstkontroll | 8 | All BOLA/IDOR och massilldelning håller. Små existensorakel (SEC-17) och övertagbar push-endpoint (SEC-18). |
-| S3 Integritet och dataläckage | **4** | Direkta vägar håller, men topplista, vänförslag och statistik läcker privata/fördröjda resor (SEC-01, SEC-02, SEC-04). |
-| S4 Indatavalidering och injektion | **7** | SQL, FTS5, XSS och header-injektion avvärjs. Blind SSRF via push-endpoint (SEC-06), import kringgår textrensning (SEC-20). |
-| S5 Filuppladdning och media | **7** | Bra magic byte-kontroll och EXIF-rensning, men data efter bildslut (MPF-andrabild med GPS) behålls (SEC-08); privata foton publikt cachade (SEC-09). |
-| S6 Webbläsarsäkerhet | 8 | Strikt script-CSP, frame-ancestors, ingen CORS, Bearer mot CSRF. `unsafe-inline` för stilar, kort HSTS, Host-header i OG (SEC-10, SEC-21). |
-| S7 Tillgänglighet och DoS | **6** | Skrivgränser finns, men en import blockerar servern ~1 s och kan upprepas 300 gånger per kvart (SEC-07); inga läsgränser (SEC-22). |
-| S8 Beroenden, hemligheter, leveranskedja | **7** | Inga hemligheter i historiken, låsfil, minimala CI-rättigheter. Kritiska/höga sårbarheter i dev-beroenden, actions på taggar, ingen automatisk uppdatering (SEC-24, SEC-25, SEC-26). |
-| S9 Loggning, felhantering, övervakning | **6** | Strukturerade loggar utan query-strängar och utan stack traces till klienten. Säkerhetshändelser loggas inte, IP saknas, trasig cookie ger 500 (SEC-14, SEC-15). |
-| S10 Användarytans säkerhet och integritet | **5** | Tydliga integritetsval och sessionslista, men offlinekö och push överlever utloggning på delad enhet (SEC-11, SEC-13) och löftet om fördröjning hålls inte. |
-| S11 Dataskydd och GDPR | **5** | Export och radering finns men är ofullständiga (SEC-19, SEC-27); integritetspolicy saknas (SEC-23). |
+| Område | Runda 1 | Runda 2 | Kort motivering (runda 2) |
+|---|---|---|---|
+| S1 Autentisering och sessioner | 7 | **7** | Moderatorroll i databasen, karenstid för namn, kontospärr borta för kända enheter. Men parallella gissningar och IPv6-rotation ger upp till ~1 000 försök per konto och kvart (SEC-35); lösenordslistan är fortfarande tunn (SEC-12 delvis). |
+| S2 Auktorisering och åtkomstkontroll | 8 | **9** | Existensorakel stängda, push-endpoint kan inte tas över från aktiv session, idempotensnycklar isolerade per användare. |
+| S3 Integritet och dataläckage | 4 | **8** | Topplistor, förslag, profil, nivå, märken, utmaningar och kort räknar bara synliga check-ins. Rest: flygplats- och landsstatistik (SEC-34) och märkesdatum (SEC-39). |
+| S4 Indatavalidering och injektion | 7 | **9** | Push-vitlista håller mot alla prövade kringgåenden, import rensar text, all SQL fortsatt parametriserad. |
+| S5 Filuppladdning och media | 7 | **9** | Allt efter bildslut och MPF tas bort, privata foton kräver signerad sessionscookie och cachas bara privat. |
+| S6 Webbläsarsäkerhet | 8 | **9** | `style-src 'self'` utan överträdelser, HSTS ett år, inga OG-länkar från Host-headern. Rest: `img-src https:`. |
+| S7 Tillgänglighet och DoS | 6 | **8** | Import i satser (ingen blockering) med egen gräns, läsgräns införd. Rest: läsgränsen går att kringgå med versaler och snedstreck (SEC-36). |
+| S8 Beroenden, hemligheter, leveranskedja | 7 | **8** | 0 sårbarheter, full audit i CI, Dependabot, CodeQL, SHA-pinnade actions, demoskydd. Rest: containern kör som root, basavbild inte pinnad (SEC-37). |
+| S9 Loggning, felhantering, övervakning | 6 | **8** | Strukturerad säkerhetslogg med pseudonymiserad IP, larmflagga för stöldupptäckt, inga lösenord i loggen. Rest: larmet är inte kopplat till någon mottagare (driften), pseudonymiseringen kan radera fel poster i modereringsloggen (SEC-38). |
+| S10 Användarytans säkerhet och integritet | 5 | **8** | Offlinekö och push rensas vid utloggning (verifierat i Chromium), integritetsval vid registrering, varning på inbjudningar. Rest: enstaka förväxlingsbara tecken i visningsnamn (SEC-30 delvis). |
+| S11 Dataskydd och GDPR | 5 | **7** | Fullständig export, radering med `secure_delete`, gallring och integritetspolicy. Men produktionsbygget visar platshållare som personuppgiftsansvarig och nämner inte driftleverantör eller backuper (SEC-40). |
 
-Viktat helhetsbetyg: **6/10.**
+## Status per fynd
 
-## Fynd per område
+Status: **Åtgärdat** = åtgärden finns, testet är grönt och kringgåendeförsöken misslyckades. **Delvis** = huvudrisken är borta men en rest finns kvar (rest-fyndet står i kolumnen). **Öppet** = inte åtgärdat.
 
-Varje fynd har ett id (SEC-xx). Fynd med ett automatiskt test är markerade med testfilen; testet påstår det säkra beteendet och står som `todo` tills fyndet är åtgärdat. Kör alla:
+| Id | Grad (R1) | Fynd | Status R2 | Verifiering och rest |
+|---|---|---|---|---|
+| SEC-01 | Hög | Topplistor visar dolda check-ins | Åtgärdat | Vecka/månad/år, hela tiden, land och vänner räknas på `checkinVisible`; cachen bara för anonym vy. |
+| SEC-02 | Hög | Vänförslag avslöjar flygplatsbesök | Åtgärdat | Bara kandidaters publika, publicerade check-ins; privata profiler föreslås inte på flygplats. |
+| SEC-03 | Medel | Moderatorroll via användarnamn | Åtgärdat | `users.role`, CLI med säkerhetslogg, reserverade namn och 90 dagars karenstid; `modbob` blir inte moderator. |
+| SEC-04 | Medel | Statistik/XP/märken räknar dolda check-ins | Åtgärdat | Profil, nivå, märken, utmaningar, streak, kort, OG och användarsök på tittarens vy; `createdAt` = publiceringstid för andra. Rest: SEC-34, SEC-39. |
+| SEC-05 | Låg | Tittarberoende kort cachas publikt | Åtgärdat | `private, no-cache` med token, publikt bara för anonyma svar. |
+| SEC-06 | Medel | Blind SSRF via push | Åtgärdat | Vitlista, port 443, inga IP-literaler eller inloggningsdata, 5 s timeout. 8 kringgåendeförsök avvisades. |
+| SEC-07 | Medel | Import blockerar servern | Åtgärdat | Satser om 15 ms med `setImmediate`, 5 importer/dygn; mätt blockering under 250 ms. |
+| SEC-08 | Medel | GPS i MPF-andrabild | Åtgärdat | Allt efter EOI och APP2-MPF tas bort. |
+| SEC-09 | Låg | Privata foton publika | Åtgärdat | Signerad `gl_media` (HttpOnly, Secure, SameSite=Strict, Path=/uploads) kontrolleras mot levande session och synlighet; förfalskad, annans och utloggad cookie ger 404. Rest: publika foton cachas 1 dygn även om check-in:en senare görs privat. |
+| SEC-10 | Låg | `unsafe-inline` och kort HSTS | Åtgärdat | Inga CSP-överträdelser på 12 sidor i Chromium; HSTS 1 år. Rest: `img-src https:` finns kvar. |
+| SEC-11 | Medel | Offlinekö publiceras under fel konto | Åtgärdat | Ägare per post, rensning vid utloggning, Web Locks och `Idempotency-Key`. Rest: vid serverstyrd utloggning (t.ex. "logga ut alla" från annan enhet) ligger osända poster kvar i IndexedDB tills samma konto loggar in. |
+| SEC-12 | Låg | Tunn lösenordslista | **Delvis** | Cirka 100 stammar med siffror/leet blockeras, men `Sverige2026`, `abcdefgh`, `12341234`, `2026Summer` godtas. Väger tyngre nu på grund av SEC-35. |
+| SEC-13 | Medel | Push efter utloggning | Åtgärdat | Prenumeration knuten till session, tas bort vid utloggning, "logga ut alla" och stöldupptäckt; klienten avregistrerar. |
+| SEC-14 | Medel | Säkerhetshändelser loggas inte | Åtgärdat | 14 händelsetyper, HMAC-pseudonymiserad IP plus /24, `alert: true` för återanvänd refresh-token. Larmmottagare måste sättas upp i driften. |
+| SEC-15 | Låg | Trasig cookie ger 500 | Åtgärdat | Ger 401. |
+| SEC-16 | Medel | Riktad kontospärr | **Delvis** | Kontospärren kräver nu 1 000 fel och kringgås av känd enhet, men åtgärden har ökat gissningskapaciteten, se nytt fynd SEC-35. |
+| SEC-17 | Låg | Existensorakel | Åtgärdat | Avgilla och rapport kontrollerar synlighet. |
+| SEC-18 | Låg | Push-övertagning | Åtgärdat | 409 när endpointen hör till en aktiv session. |
+| SEC-19 | Medel | Ofullständig export | Åtgärdat | Inställningar, sessioner, notiser, gillningar, blockeringar, rapporter, push, inbjudningar, importer, märken, utmaningar, foton och egen hemmaflygplats. |
+| SEC-20 | Låg | Import kringgår textrensning | Åtgärdat | `cleanText` i import och bidi-tecken i `CONTROL`. |
+| SEC-21 | Låg | OG från Host-headern | Åtgärdat | Relativa URL:er i produktion utan `PUBLIC_URL`, varning vid start. |
+| SEC-22 | Låg | Ingen läsgräns | **Delvis** | 300 per 5 min för sök, användarsök och topplistor, men kringgås med versaler och snedstreck, se SEC-36. |
+| SEC-23 | Medel | Integritetspolicy saknas | **Delvis** | `/privacy` finns och är bra, men produktionsbygget visar platshållare, se SEC-40. |
+| SEC-24 | Medel | Sårbara beroenden | Åtgärdat | `npm audit`: 0 sårbarheter (produktion och full). |
+| SEC-25 | Låg | CI-härdning | Åtgärdat | SHA-pinnade actions, Dependabot, CodeQL, full audit. SHA:ernas äkthet inte verifierad (se begränsningar). |
+| SEC-26 | Låg | Demoskript utan produktionsskydd | Åtgärdat | Kräver `--force-production`. Rest: `docs/DEPLOY.md` beskriver hur demodata körs i produktion; kör inte mot den publika tjänsten. |
+| SEC-27 | Medel | Radering lämnar data | Åtgärdat | `secure_delete`, WAL-checkpoint, gallring av sessioner, rapporter och modereringslogg, pseudonymisering. Rest: SEC-38, backuper i SEC-40. |
+| SEC-28 | Låg | Proxykonfiguration | Åtgärdat | `true`/tal tolkas, varning vid X-Forwarded-For utan `TRUST_PROXY`, OPTIONS räknas inte. |
+| SEC-29 | Låg | Inbjudningar ger direkt åtkomst | Åtgärdat | 5 användningar som standard, följförfrågan till privat profil, varningstext. |
+| SEC-30 | Låg | Imitation via visningsnamn | **Delvis** | Reserverade ord med normalisering stoppar kyrilliska/grekiska vanliga tecken och fullbredd, men t.ex. `Ԍatelog Team` (U+050C) godtas. |
+| SEC-33 | Låg | Förval visas inte vid registrering | Åtgärdat | Förvalen visas och kan ändras i registreringen. |
+
+## Nya fynd i runda 2
+
+### SEC-35 Medel (S1) - Parallella gissningar och IPv6-rotation ger cirka 1 000 försök per konto och kvart
+- **CVSS 3.1:** 5.9 `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N`
+- **Var:** `server/src/routes/auth.js` (login: `await setTimeout(pause)` före `bcrypt.compare`), `server/src/auth.js` (`failureGuard`: `accountHardMax` 1 000; `rateLimit` nyckel `ip:${req.ip}`), `server/src/config.js` (`LOGIN_FAIL_ACCOUNT_HARD_MAX`).
+- **Problem:** fördröjningen väntar per anrop men begränsar inte samtidiga anrop, så 225 gissningar mot samma konto gick igenom på cirka 30 s utan en enda 429. Gränserna per IP (100 auth-anrop och 10 fel per konto och IP per 15 min) räknas per fullständig adress; med IPv6 har en angripare normalt ett /64 med 2^64 adresser. Den enda kvarvarande kontogränsen är 1 000 fel per 15 minuter, mot 50 i runda 1, alltså upp till cirka 96 000 gissningar per konto och dygn. Tillsammans med den fortfarande tunna lösenordslistan (SEC-12) gör det onlinegissning mot svaga lösenord realistisk.
+- **Reproduktion:** `r2-bypass.test.mjs` "SEC-35" (`TRUST_PROXY=1`, 25 adresser i `2001:db8:1:1::/64`, 9 parallella försök vardera: 225 prövade lösenord).
+- **Åtgärd:** räkna IPv6 per /64 (och IPv4 per adress) i alla gränser; begränsa samtidiga inloggningsförsök per konto (kö eller lås, ett åt gången); sänk mjuka kontogränsen till t.ex. 100 per kvart innan proof-of-work eller CAPTCHA krävs för nya enheter; behåll undantaget för kända enheter.
+- **Ägare:** Backend
+
+### SEC-40 Medel (S11) - Integritetspolicyn i produktion saknar verklig ansvarig, driftleverantör och backuplagring
+- **CVSS 3.1:** ej tillämplig (efterlevnad, art. 13 och 28)
+- **Var:** `client/src/pages/Privacy/PrivacyPage.jsx:5-6` (standardvärden), `Dockerfile` (sätter inte `VITE_PRIVACY_CONTROLLER`/`VITE_PRIVACY_CONTACT`), `docs/DEPLOY.md`
+- **Problem:** byggs klienten utan variablerna, som i Dockerfilen, står "Personuppgiftsansvarig är Gatelog (tjänstens ägare)" och kontakten `integritet@gatelog.app`, en adress vars ägare och brevlåda inte framgår någonstans i repot. Avsnittet "Mottagare" säger att uppgifter inte delas med andra företag, men data lagras hos Railway (personuppgiftsbiträde, amerikanskt bolag, region EU West). Lagringstid för Railways volymbackuper och plattformsloggar nämns inte, så raderade uppgifter kan finnas kvar i backuper utan att användaren informeras.
+- **Reproduktion:** `npm run build` och sök i `client/dist/assets/PrivacyPage-*.js` efter "Personuppgiftsansvarig är".
+- **Åtgärd:** sätt `VITE_PRIVACY_CONTROLLER` (namn, och organisationsnummer om bolag) och en fungerande kontaktadress som build-argument i Dockerfile/Railway; nämn Railway som biträde med region och överföringsgrund; ange gallring för backuper och loggar; teckna eller acceptera Railways DPA.
+- **Ägare:** Bygg (bygget), ansvarig organisation (innehåll och avtal)
+
+### SEC-34 Låg (S3) - Flygplats- och landsstatistik räknar dolda check-ins
+- **Var:** `server/src/routes/airports.js` (`airport_stats`, `topAirlines` utan synlighetsfilter), `server/src/routes/explore.js` (`/countries/:code`, `visitors` från `user_countries`), `server/src/og.js` (flygplatskort)
+- **Problem:** en privat check-in med 168 h fördröjning från en privat profil ökar direkt `checkins`, `visitors`, `ratingCount`, snittbetyg, delbetyg, `topAirlines` och `classMix` på flygplatsen och `visitors` på landet. Vid små flygplatser och få användare går det att se att "någon flög SK i first till Kiruna nyss, betyg 1". Ingen identitet visas, därför Låg.
+- **Reproduktion:** `r2-bypass.test.mjs` "SEC-34".
+- **Åtgärd:** räkna publik flygplatsstatistik på publika, publicerade check-ins (som `user_public_stats`) eller visa aggregat först över en tröskel (t.ex. minst 5 besökare).
+- **Ägare:** Backend
+
+### SEC-36 Låg (S7) - Läsgränsen kringgås med versaler och avslutande snedstreck
+- **Var:** `server/src/app.js` (`READ_LIMITED = /^\/(search|users$|rankings\/|leaderboard|explore\/search)/`)
+- **Problem:** Express matchar vägar skiftlägesokänsligt och med valfritt avslutande `/`, men regexen gör det inte. Efter 300 sökningar ger `/api/Search`, `/api/Rankings/users`, `/api/LEADERBOARD` och `/api/users/` fortfarande 200.
+- **Reproduktion:** `r2-bypass.test.mjs` "SEC-36".
+- **Åtgärd:** lägg gränsen som middleware på respektive router/route i stället för regex på sökvägen, eller använd flaggan `i` och `\/?$`; alternativt `app.set('case sensitive routing', true)` och `strict routing`.
+- **Ägare:** Backend
+
+### SEC-37 Låg (S8) - Containern kör som root och basavbilden är inte låst
+- **Var:** `Dockerfile`
+- **Problem:** inget `USER`, så Node körs som root i containern; `node:22-slim` och `npm install -g npm@11` är inte låsta till digest/exakt version. Ett fel i appen ger då root i containern (och skrivrätt i hela volymen), och byggen är inte reproducerbara.
+- **Åtgärd:** `USER node` (med ägarskap på `/data`), basavbild låst med `@sha256:...` och uppdaterad av Dependabot (`docker`-ekosystemet), exakt npm-version eller ingen global uppgradering; överväg `--read-only` rotfilsystem.
+- **Ägare:** Bygg
+
+### SEC-38 Låg (S9/S11) - Pseudonymiseringen vid radering kan tömma andra användares poster i modereringsloggen
+- **Var:** `server/src/routes/account.js` (`detail LIKE '%"author":"<namn>"%'`)
+- **Problem:** `_` är jokertecken i LIKE och användarnamn får innehålla `_`. Raderas kontot `a_b_1` töms även modereringsloggens innehållskopia för `axb_1`. Revisionsspåret för moderering kan alltså förstöras, avsiktligt eller av misstag.
+- **Reproduktion:** `r2-bypass.test.mjs` "SEC-38".
+- **Åtgärd:** spara författarens id i `moderation_log` (egen kolumn) och pseudonymisera på id; annars `ESCAPE` med `escapeLike` eller `json_extract(detail, '$.author') = ?`.
+- **Ägare:** Backend
+
+### SEC-39 Låg (S3) - Märkesdatum kan avslöja när en privat resa gjordes
+- **Var:** `server/src/badges.js` (`getBadges` filtrerar nivåer på tittarens vy men visar ägarens `earned_at`)
+- **Problem:** en nivå som först nåddes med privata check-ins och senare blir synlig via publika visas för andra med det ursprungliga datumet, dvs. tidpunkten för den privata resan.
+- **Reproduktion:** `r2-bypass.test.mjs` "SEC-39".
+- **Åtgärd:** för andra än ägaren, visa inget `earnedAt` eller räkna fram datumet ur den synliga check-in som gjorde nivån nåbar.
+- **Ägare:** Backend
+
+### Driftsättningen (e7d5407) i övrigt
+Utan anmärkning utöver SEC-37 och SEC-40: `.dockerignore` utesluter `.env`, databaser, uppladdningar och `vapid.json`; VAPID-nycklar genereras bara i produktion när en beständig plats finns och skrivs med läge 0600; `JWT_SECRET` genereras av Railway och finns inte i repot; `TRUST_PROXY=1` är rätt för en proxy framför; hälsokontrollen läcker inget utöver antalet flygplatser. Notera att VAPID-nyckeln och databasen ligger på samma volym och följer med i volymbackuper; den som kommer åt en backup kan skicka push till alla prenumeranter.
+
+## Prioriterad åtgärdslista per ägare
+
+Inga områden ligger under 7. Listan gäller de öppna resterna, i prioritetsordning. När ett fynd är åtgärdat: ta bort `todo` i motsvarande test.
+
+### Backend
+1. **SEC-35** (S1, Medel) - IPv6 per /64 i alla gränser, ett samtidigt inloggningsförsök per konto, lägre mjuk kontogräns med proof-of-work/CAPTCHA för nya enheter.
+2. **SEC-12** (S1, Delvis) - större lista över läckta lösenord (minst 100 000, Bloom-filter eller HIBP k-anonymitet).
+3. **SEC-36** (S7, Låg) - läsgräns per route i stället för regex.
+4. **SEC-34, SEC-39** (S3, Låg) - publik flygplatsstatistik på synliga check-ins; inga ursprungliga märkesdatum för andra.
+5. **SEC-38** (S9/S11, Låg) - pseudonymisering på id i modereringsloggen.
+6. **SEC-30** (S10, Delvis) - Unicode TR39-skeleton (confusables.txt) i stället för egen tabell.
+
+### Bygg
+1. **SEC-40** (S11, Medel) - `VITE_PRIVACY_CONTROLLER` och fungerande `VITE_PRIVACY_CONTACT` som build-argument; uppdatera policyn med Railway och backupgallring (innehåll från ansvarig organisation).
+2. **SEC-37** (S8, Låg) - `USER node`, digest-låst basavbild, Dependabot för Docker.
+3. **SEC-11 rest** (S10, Låg) - töm osända poster även vid serverstyrd utloggning, eller kryptera dem med en nyckel som bara finns under sessionen.
+
+### Drift
+1. Koppla säkerhetsloggens `alert: true` (återanvänd refresh-token) och toppar av `login_fail`/`rate_limited` till larm.
+2. Verifiera i Railway att `PUBLIC_URL`, `TRUST_PROXY=1` och `VAPID_SUBJECT` är satta, att `seed-demo` inte körts mot den publika tjänsten, och att schemalagd backup har en dokumenterad gallringstid.
+
+### Grafik
+Inga öppna punkter.
+
+## Körinstruktion
 
 ```
-npm run build
+npm ci
+npm run build                      # klienten behövs för SPA/OG-testerna
 node --disable-warning=ExperimentalWarning --test "tests/security/*.test.mjs"
 ```
 
-### S1 Autentisering och sessioner (7)
+`s10-shared-device.test.mjs` kräver dessutom en körande server med demodata och hoppas annars över:
+
+```
+export NODE_ENV=production PORT=8795 DB_PATH=/tmp/gatelog-sec.db UPLOAD_DIR=/tmp/gatelog-sec-up \
+  JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))")
+npm run seed:demo -w server -- --force-production   # krävs sedan SEC-26
+npm start &
+BASE_URL=http://localhost:8795 DB_PATH=/tmp/gatelog-sec.db node --test tests/security/s10-shared-device.test.mjs
+```
+
+Senaste körning (1 december 2026): **64 tester, 58 godkända, 6 `todo` (öppna fynd), 0 fel.** Testfiler: `s1-auth`, `s2-access`, `s3-privacy`, `s4-s5-input-upload`, `s6-s7-browser-dos`, `s10-shared-device`, `r2-bypass` (`.test.mjs`), testbilder i `fixtures/`. `helpers.mjs` startar appen i processen med produktionskonfiguration och tillfällig databas; funktionstester höjer inloggningsgränserna och tester med `limits: true` använder produktionens gränser. `MODERATORS` har ingen verkan längre (SEC-03) och ger bara en varning.
+
+## Bilaga A: fynd från runda 1 (oförändrad beskrivning)
+
+Beskrivningarna nedan gäller läget i runda 1 (commit `05afbd5`). Status i runda 2 står i tabellen "Status per fynd". Betygen i rubrikerna är runda 1.
+
+I runda 1 stod testerna för dessa fynd som `todo`; efter åtgärderna är alla gröna och fungerar som regressionstester (körinstruktion ovan).
+
+### A.S1 Autentisering och sessioner (7)
 
 Fungerar (verifierat i `s1-auth.test.mjs`): refresh-cookie `HttpOnly; Secure; SameSite=Strict; Path=/api/auth`; JWT med `alg=none`, fel nyckel, HS512 och manipulerad `sub` avvisas; utloggning, "logga ut alla" och lösenordsbyte slår igenom direkt; återanvänd roterad refresh-token återkallar hela sessionen; samma felmeddelande för okänt konto och fel lösenord, och samma bcrypt-tid via dummy-hash; ny session vid varje inloggning (ingen session fixation); 10 felförsök per konto och IP ger spärr. Inga tokens i URL:er eller loggar.
 
@@ -124,7 +259,7 @@ Fungerar (verifierat i `s1-auth.test.mjs`): refresh-cookie `HttpOnly; Secure; Sa
 
 Observation (inget fynd): inom nådatiden på 30 s ger den föregående refresh-token en ny access-token utan att sessionen återkallas. Det är ett medvetet val för flera flikar och acceptabelt.
 
-### S2 Auktorisering och åtkomstkontroll (8)
+### A.S2 Auktorisering och åtkomstkontroll (8)
 
 Fungerar (`s2-access.test.mjs`): annan användare får 403/404 på PATCH/DELETE av check-in, foto, kommentar, loungerecension, session, import och inbjudan, och kan inte ladda upp foton på andras check-ins (ägarskap kontrolleras innan filen tas emot). Notiser kan bara markeras som lästa av ägaren. Moderering kräver roll. Massilldelning: `username`, `id`, `password_hash`, `isModerator`, `user_id`, `source`, `publish_at`, `created_at` i PATCH/POST ignoreras. `__proto__`/`constructor` i JSON förorenar inte `Object.prototype`.
 
@@ -142,7 +277,7 @@ Fungerar (`s2-access.test.mjs`): annan användare får 403/404 på PATCH/DELETE 
 - **Åtgärd:** byt ägare bara om anroparen bevisar innehav (samma `auth`-nyckel), eller kräv att den gamla raden först tas bort av ägaren.
 - **Ägare:** Backend
 
-### S3 Integritet och dataläckage (4)
+### A.S3 Integritet och dataläckage (4)
 
 Fungerar (`s3-privacy.test.mjs`): privata, vänner-only och fördröjda check-ins döljs för obehöriga i direktläsning, kommentarer, kort-SVG, flöde, sök (FTS-utdrag), profillistor, karta, flygplatssida och OG-taggar. Vänner-check-in syns för godkänd följare. Dold hemmaflygplats (förval) syns inte i profil, användarsök eller följarlistor. Privat profil ger 403 på alla 11 listvägar och döljs i topplistor. Blockering verkar åt båda håll. Push-payload innehåller bara namn och flygplats. Stammisar räknas bara på publika, publicerade check-ins.
 
@@ -177,7 +312,7 @@ Fungerar (`s3-privacy.test.mjs`): privata, vänner-only och fördröjda check-in
 - **Åtgärd:** `private, no-cache` när anropet har token; publik cache bara för anonyma svar, eller beräkna korten alltid som anonym tittare.
 - **Ägare:** Backend
 
-### S4 Indatavalidering och injektion (7)
+### A.S4 Indatavalidering och injektion (7)
 
 Fungerar (`s4-s5-input-upload.test.mjs`): 14 SQL- och FTS5-nyttolaster mot 5 sökvägar plus manipulerade `sort`, `metric`, `category`, `scope`, `iata` och `minRating` ger aldrig 500 och inga data ändras. All SQL är parametriserad; Semgrep hittade 72 mallsträngar i SQL och samtliga interpolerar bara konstanter eller vitlistade kolumnnamn (manuellt genomgånget). XSS i visningsnamn och kommentar escapas i OG-sidor och SVG-kort. `X-Request-Id` valideras. CSV-formler lagras som text och exporten är JSON, så CSV-injektion i export är inte möjlig. Användarnamn begränsas till `[a-z0-9_]`, vilket också stoppar header-injektion i `Content-Disposition`.
 
@@ -196,7 +331,7 @@ Fungerar (`s4-s5-input-upload.test.mjs`): 14 SQL- och FTS5-nyttolaster mot 5 sö
 - **Åtgärd:** kör `cleanText` på importerade kommentarer och utöka `CONTROL` med Unicode-riktningstecken (U+202A-202E, U+2066-2069).
 - **Ägare:** Backend
 
-### S5 Filuppladdning och media (7)
+### A.S5 Filuppladdning och media (7)
 
 Fungerar: bildtyp avgörs av magic bytes (SVG och HTML avvisas oavsett Content-Type), max 5 MB (413), slumpade filnamn med strikt regex, inga sökvägar från användaren, `/uploads` serveras med `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` och `CORP: same-origin`, så en JPEG/HTML-polyglot kan inte köras. EXIF med GPS och kameramodell tas bort ur JPEG (APP1), PNG (`eXIf`, `tEXt` m.fl.) och WEBP (`EXIF`, `XMP`); verifierat med Pillow-skapade testbilder i `tests/security/fixtures/`.
 
@@ -215,7 +350,7 @@ Fungerar: bildtyp avgörs av magic bytes (SVG och HTML avvisas oavsett Content-T
 - **Åtgärd:** servera foton för ej publika check-ins via en behörighetskontrollerad väg eller kortlivade signerade URL:er, och använd `private` cache.
 - **Ägare:** Backend
 
-### S6 Webbläsarsäkerhet (8)
+### A.S6 Webbläsarsäkerhet (8)
 
 Fungerar (`s6-s7-browser-dos.test.mjs`): `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'` plus `X-Frame-Options: DENY` (klickkapning), `nosniff`, `Referrer-Policy: no-referrer`, `COOP`/`CORP same-origin`, `Permissions-Policy`, HSTS i produktion, ingen `X-Powered-By`. Ingen CORS i produktion. API:t kräver Bearer-token och refresh-cookien är SameSite=Strict och begränsad till `/api/auth`, så CSRF är inte möjligt. Klienten använder ingen `innerHTML`/`dangerouslySetInnerHTML` (sökutdrag renderas som React-noder), access-token ligger bara i minnet och gammal token i localStorage migreras bort. Service workern cachar aldrig `/api` eller `/uploads`, så privata svar delas inte mellan användare via SW-cachen. Ingen open redirect hittades (`location.state` kan inte styras från URL).
 
@@ -233,7 +368,7 @@ Fungerar (`s6-s7-browser-dos.test.mjs`): `script-src 'self'`, `object-src 'none'
 - **Åtgärd:** kräv `PUBLIC_URL` när `NODE_ENV=production` (vägra starta annars, som för `JWT_SECRET`).
 - **Ägare:** Backend
 
-### S7 Tillgänglighet, DoS och rate limiting (6)
+### A.S7 Tillgänglighet, DoS och rate limiting (6)
 
 Fungerar: skrivgränser per användare (allmän 300/15 min, check-in 60/h, foto 20/h m.fl.), 61:a check-in ger 429 (testat), JSON-gräns 50 kB, sökning begränsar offset till 1 000 och tokens till 10, paginering har maxgränser, notis-id max 500.
 
@@ -258,7 +393,7 @@ Fungerar: skrivgränser per användare (allmän 300/15 min, check-in 60/h, foto 
 - **Åtgärd:** tolka `true`/`false`, varna vid start i produktion om `X-Forwarded-For` förekommer utan `TRUST_PROXY`, låt OPTIONS passera gränsen.
 - **Ägare:** Backend
 
-### S8 Beroenden, hemligheter och leveranskedja (7)
+### A.S8 Beroenden, hemligheter och leveranskedja (7)
 
 Fungerar: inga nycklar, lösenord eller `.env`-filer i någon av 59 commits; `server/data/vapid.json` är gitignorerad; `JWT_SECRET` krävs (minst 32 tecken) i produktion; låsfil och `npm ci` i CI; workflow med `permissions: contents: read` och inga hemligheter. Licenser för 140 produktionspaket: MIT, ISC, BSD-3, Apache-2.0 och MPL-2.0 (fil-copyleft, inget hinder för en webbtjänst). Semgrep: 4 träffar för hårdkodade hemligheter, alla ofarliga (dev-nyckel som vägras i produktion, demolösenord, testskript).
 
@@ -281,7 +416,7 @@ Fungerar: inga nycklar, lösenord eller `.env`-filer i någon av 59 commits; `se
 - **Åtgärd:** vägra köra när `NODE_ENV=production` utan uttrycklig flagga.
 - **Ägare:** Backend
 
-### S9 Loggning, felhantering och övervakning (6)
+### A.S9 Loggning, felhantering och övervakning (6)
 
 Fungerar: en JSON-rad per anrop med request-id, metod, väg **utan query-sträng**, status, tid och användar-id; inga lösenord, tokens eller kommentarer loggas. 500-svar innehåller bara `requestId`, stack trace stannar i serverloggen. Felaktig JSON ger 400, för stor kropp 413. Moderatorbeslut sparas i `moderation_log`.
 
@@ -294,7 +429,7 @@ Fungerar: en JSON-rad per anrop med request-id, metod, väg **utan query-sträng
 
 (SEC-15 under S1 hör också hit.)
 
-### S10 Användarytans säkerhet och integritet (5)
+### A.S10 Användarytans säkerhet och integritet (5)
 
 Fungerar: integritetsval samlade under Inställningar > Integritet med förklarande text; skyddade förval för nya konton (1 h fördröjning, dold hemmaflygplats); synlighetsväljare vid check-in med hänvisning till förvalen; "syns för andra ..." på egna fördröjda check-ins; inloggade enheter listas med OS och webbläsare och kan loggas ut en och en; "logga ut alla" fungerar (testat); radering kräver lösenord; användarnamn begränsade till `[a-z0-9_]`, vilket stoppar homoglyfer i användarnamn.
 
@@ -331,7 +466,7 @@ Fungerar: integritetsval samlade under Inställningar > Integritet med förklara
 - **Åtgärd:** kort sammanfattning med länk till Integritet efter registrering och vid första check-in.
 - **Ägare:** Bygg
 
-### S11 Dataskydd och GDPR (5)
+### A.S11 Dataskydd och GDPR (5)
 
 Fungerar: export (`GET /api/me/export`, `no-store`), radering med lösenord och kaskad i databasen, filer raderas, notiser och relationer försvinner, användaren kan ändra synlighet i efterhand. Datakällor och licenser redovisas under "Om Gatelog".
 
@@ -356,49 +491,3 @@ Fungerar: export (`GET /api/me/export`, `no-store`), radering med lösenord och 
 - **Problem:** raderat innehåll som modererats ligger kvar som kopia i `moderation_log` utan gallring; rapporter om en raderad användare finns kvar; SQLite skriver inte över raderade sidor (`PRAGMA secure_delete` av) så data finns kvar i databasfil och WAL tills `VACUUM`; återkallade och utgångna sessioner med user agent rensas aldrig. Backuprutiner är okända.
 - **Åtgärd:** gallringsjobb (sessioner efter utgång, moderationslogg efter fastställd tid), `PRAGMA secure_delete = ON` eller periodisk `VACUUM`, pseudonymisera rapporter efter radering, dokumentera backupens gallring.
 - **Ägare:** Backend
-
-## Prioriterad åtgärdslista per ägare
-
-Gäller alla områden med betyg 7 eller lägre (S1, S3, S4, S5, S7, S8, S9, S10, S11) samt övriga fynd. Ordning: först det som blockerar lansering. När ett fynd är åtgärdat: ta bort `todo` i motsvarande test så att det blir ett regressionstest.
-
-### Backend
-
-1. **SEC-01** (S3, Hög) - topplistor bara på publika, publicerade check-ins; separat publik statistik.
-2. **SEC-02** (S3, Hög) - vänförslag på synliga check-ins, inga privata profiler, inga antal.
-3. **SEC-04** (S3, Medel) - profilstatistik, XP/nivå, märken, utmaningar, användarsök och OG på synliga check-ins; dölj för `canView=false`; visa `publishAt`.
-4. **SEC-03** (S1, Medel) - moderatorroll i databasen knuten till id; spärra reserverade och nyss raderade användarnamn.
-5. **SEC-06** (S4, Medel) - vitlista push-tjänster, blockera privata adresser.
-6. **SEC-07** (S7, Medel) - egen importgräns, batchad eller asynkron import.
-7. **SEC-13** (S10, Medel) - ta bort push-prenumerationer när sessionen återkallas.
-8. **SEC-11** (S10, Medel) - idempotensnyckel för check-ins så att köade poster inte dubbleras.
-9. **SEC-08** (S5, Medel) - klipp efter EOI eller koda om bilder.
-10. **SEC-16** (S1, Medel) - ersätt total kontospärr med fördröjning/CAPTCHA och känd enhet.
-11. **SEC-14** (S9, Medel) - logga säkerhetshändelser med IP och larma.
-12. **SEC-19, SEC-27** (S11, Medel) - komplett export; gallring, `secure_delete`, pseudonymisering.
-13. **SEC-17, SEC-18** (S2, Låg) - synlighetskontroll i avgilla och rapport; skydda push-endpoint.
-14. **SEC-05, SEC-09** (S3/S5, Låg) - inga publika cachar för tittarberoende svar och privata foton.
-15. **SEC-21, SEC-28** (S6/S7, Låg) - kräv `PUBLIC_URL`, robust `TRUST_PROXY`.
-16. **SEC-12, SEC-15, SEC-20, SEC-22, SEC-26, SEC-29, SEC-30** (Låg) - lösenordslista, cookie-parsning, importrensning, läsgränser, skydd i demoskript, inbjudningar, reserverade visningsnamn.
-17. **SEC-10** (S6, Låg) - HSTS ett år med preload, smalare `img-src`.
-
-### Bygg (klient och CI)
-
-1. **SEC-11** (S10, Medel) - ägare per köpost, fråga och töm vid utloggning, lås flush.
-2. **SEC-13** (S10, Medel) - `disablePush()` vid utloggning och vid 401 `session_revoked`.
-3. **SEC-24** (S8, Medel) - uppgradera vitest, vite, react-router-dom; full `npm audit` i CI.
-4. **SEC-23** (S11, Medel) - sida för integritetspolicy och kontakt, länkad från registrering och inställningar.
-5. **SEC-33, SEC-29** (S10, Låg) - visa integritetsförval vid registrering; varning vid delning av inbjudningslänk.
-6. **SEC-25** (S8, Låg) - SHA-pinnade actions, Dependabot, CodeQL, secret scanning.
-
-### Grafik
-
-1. **SEC-10** (S6, Låg) - ersätt inline-stilar med klasser så att `style-src 'unsafe-inline'` kan tas bort.
-2. **SEC-30** (S10, Låg) - visa `@användarnamn` tydligt i delningskort och OG-bilder bredvid visningsnamnet.
-
-## Bilaga: testmiljö och reproduktion
-
-- Node 22.23.4, Express 4.22.3, jsonwebtoken 9.0.3, bcryptjs 2.4.3, multer 2.5.0, web-push 3.6.7, Playwright (förinstallerad Chromium), Pillow 12.3, Semgrep 1.185.0.
-- Server för manuella prov: `NODE_ENV=production PORT=8795 DB_PATH=/tmp/claude-0/sec/gatelog.db UPLOAD_DIR=/tmp/claude-0/sec/uploads JWT_SECRET=<64 tecken> VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... MODERATORS=modbob`, därefter `npm run seed:demo -w server` mot samma databas.
-- `tests/security/helpers.mjs` startar appen i processen med produktionskonfiguration och tillfällig databas. Funktionstester höjer inloggningsgränserna; tester som rör rate limiting (`limits: true`) använder produktionens gränser. Topplistecachen är avstängd (`RANKING_CACHE_MS=0`) för deterministiska tester; i produktion fördröjer den läckan i SEC-01 med högst 30 s.
-- `tests/security/s10-shared-device.test.mjs` kräver en körande server med demodata (`BASE_URL`, `DB_PATH`) och hoppas annars över.
-- Testfiler: `s1-auth`, `s2-access`, `s3-privacy`, `s4-s5-input-upload`, `s6-s7-browser-dos`, `s10-shared-device` (`.test.mjs`), testbilder i `fixtures/`. Senaste körning: 53 tester, 31 godkända, 22 `todo` (öppna fynd), 0 fel.
