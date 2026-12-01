@@ -219,8 +219,8 @@ test.describe('stammisar', () => {
 test.describe('utmaningar och märkesögonblick', () => {
   test('månadsutmaningar visas på märkesfliken med framsteg och klarmarkering', async ({ page, request }) => {
     const u = await loginNewUser(page, request);
-    // Tre nya flygplatser i två länder denna månad, med kommentar.
-    for (const [iata, d] of [['GOT', 1], ['CPH', 1], ['OSL', 0]]) {
+    // Tre nya flygplatser i två länder denna månad, med kommentar (idag, så att månadsskiften inte spelar in).
+    for (const [iata, d] of [['GOT', 0], ['CPH', 0], ['OSL', 0]]) {
       await apiCheckin(request, u.token, { iata, visitedOn: daysAgo(d), comment: 'Utmaning' });
     }
     const api = await (await request.get(`/api/users/${u.username}/challenges`)).json();
