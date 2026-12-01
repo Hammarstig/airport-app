@@ -316,9 +316,23 @@ test.describe('Ditt 2026', () => {
       await page.getByRole('button', { name: 'Nästa bild' }).click();
       await expect(pos).toHaveText(`${k} av ${n}`);
     }
+    // Vänta tills den mjuka skrollningen har stannat innan nästa tangenttryck (se BUG-16-rest i rapporten).
+    const settled = async () => {
+      let last = -1;
+      await expect
+        .poll(async () => {
+          const x = await deck.evaluate((el) => el.scrollLeft);
+          const still = x === last;
+          last = x;
+          return still;
+        }, { intervals: [150] })
+        .toBe(true);
+    };
+    await settled();
     await deck.focus();
     await page.keyboard.press('ArrowLeft');
     await expect(pos).toHaveText(`2 av ${n}`);
+    await settled();
     await page.getByRole('button', { name: 'Föregående bild' }).click();
     await expect(pos).toHaveText(`1 av ${n}`);
   });
