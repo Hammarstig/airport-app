@@ -356,3 +356,32 @@ test.describe('Ditt 2026', () => {
     await expect(page.locator('.wrapped-slide')).toHaveCount(0);
   });
 });
+
+test.describe('säkerhetsåtgärder i klienten', () => {
+  test('integritetsval vid registrering skickas med och gäller direkt (SEC-33)', async ({ page }) => {
+    const username = uniqueName('sec');
+    await page.goto('/register');
+    await page.getByLabel('Användarnamn').fill(username);
+    await page.getByLabel('Lösenord').fill('Kvast-Tiger-7319');
+    await page.locator('summary', { hasText: 'Integritet' }).click();
+    await page.getByRole('switch', { name: /Privat profil/ }).check();
+    await page.getByRole('radiogroup', { name: 'Visa check-ins för andra efter' }).getByText('Direkt', { exact: true }).click();
+    await expect(page.locator('#reg-privacy-summary')).not.toBeEmpty();
+    const regP = page.waitForRequest((r) => r.url().endsWith('/api/auth/register'));
+    const resP = page.waitForResponse((r) => r.url().endsWith('/api/auth/register'));
+    await page.getByRole('button', { name: 'Skapa konto' }).click();
+    expect((await regP).postDataJSON().privacy).toMatchObject({ isPrivate: true, publishDelayHours: 0 });
+    expect((await (await resP).json()).settings).toMatchObject({ isPrivate: true, publishDelayHours: 0 });
+    await page.goto('/privacy');
+    await expect(page.getByText('Fel gate')).toHaveCount(0);
+  });
+
+  test('check-in skickas med Idempotency-Key (SEC-11)', async ({ page, request }) => {
+    await loginNewUser(page, request);
+    await page.goto('/checkin?iata=GOT');
+    const reqP = page.waitForRequest((r) => r.url().endsWith('/api/checkins') && r.method() === 'POST');
+    await page.getByRole('button', { name: 'Checka in på GOT' }).click();
+    const key = (await reqP).headers()['idempotency-key'];
+    expect(key).toMatch(/^[A-Za-z0-9_.:-]{8,64}$/);
+  });
+});
